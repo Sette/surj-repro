@@ -15,7 +15,7 @@ validation-only protocol.
 
 | File | Role |
 |---|---|
-| `chmcnn_loader.py` | shim that imports `./C-HMCNN`; its R-matrix, `get_constr_out` and network, verbatim |
+| `chmcnn_loader.py` | shim that imports `./C-HMCNN`'s parser at run time; C-HMCNN's preprocessing and hyperparameter tables |
 | `sparse_r.py`, `hierarchy_violation.py` | copied from hmc-torch: sparse reconciliation and the GHV metric |
 | `data.py` | C-HMCNN's parser and preprocessing; `_others` validation split; label subsetting (evolving) and subsampling (data size) |
 | `gae.py` | Kipf & Welling graph autoencoder, ported from `tkipf/gae`; `python surj_repro/gae.py cellcycle_FUN` checks Fig. 2 |

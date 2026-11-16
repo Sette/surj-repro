@@ -1,11 +1,11 @@
-"""C-HMCNN's parser, constraint module and network, for the Surj reproduction.
+"""C-HMCNN's parser and preprocessing, for the Surj reproduction.
 
-``./C-HMCNN`` (github.com/EGiunchiglia/C-HMCNN) is imported unmodified through a small
-compatibility shim; the R-matrix, ``get_constr_out`` and ``ConstrainedFFNNModel`` are copied
-verbatim from ``C-HMCNN/main.py``.
+``./C-HMCNN`` (github.com/EGiunchiglia/C-HMCNN) is imported unmodified, at run time, through a
+small compatibility shim; none of its code is copied here.  The hyperparameter tables below
+are the values hard-coded in ``C-HMCNN/main.py``.
 
 This is the subset of hmc-torch's ``experiments/compare_chmcnn_loader.py`` that the
-reproduction uses (the parity check against hmc-torch's own ARFF loader is left out).
+reproduction uses.
 """
 
 from __future__ import annotations
@@ -16,10 +16,8 @@ import types
 
 import networkx as nx
 import numpy as np
-import torch
 from sklearn import preprocessing
 from sklearn.impute import SimpleImputer
-from torch import nn
 
 CHMCNN_DIR = "C-HMCNN"
 
@@ -92,61 +90,6 @@ def load_theirs(name):
         train, test = THEIR_PARSER.initialize_other_dataset(name, THEIR_DATASETS)
         return train, None, test
     return THEIR_PARSER.initialize_dataset(name, THEIR_DATASETS)
-
-def their_r(a):
-    """R-matrix exactly as C-HMCNN/main.py builds it (before unsqueeze)."""
-    r = np.zeros(a.shape)
-    np.fill_diagonal(r, 1)
-    g = nx.DiGraph(a)
-    for i in range(len(a)):
-        ancestors = list(nx.descendants(g, i))
-        if ancestors:
-            r[i, ancestors] = 1
-    return torch.tensor(r).transpose(1, 0)
-
-
-def get_constr_out(x, r):
-    """C-HMCNN/main.py, verbatim."""
-    c_out = x.double()
-    c_out = c_out.unsqueeze(1)
-    c_out = c_out.expand(len(x), r.shape[1], r.shape[1])
-    r_batch = r.expand(len(x), r.shape[1], r.shape[1])
-    final_out, _ = torch.max(r_batch * c_out.double(), dim=2)
-    return final_out
-
-
-
-class ConstrainedFFNNModel(nn.Module):
-    """C-HMCNN(h), verbatim from C-HMCNN/main.py."""
-
-    def __init__(self, input_dim, hidden_dim, output_dim, hyperparams, r):
-        super().__init__()
-        self.nb_layers = hyperparams["num_layers"]
-        self.R = r  # pylint: disable=invalid-name
-        fc = []
-        for i in range(self.nb_layers):
-            if i == 0:
-                fc.append(nn.Linear(input_dim, hidden_dim))
-            elif i == self.nb_layers - 1:
-                fc.append(nn.Linear(hidden_dim, output_dim))
-            else:
-                fc.append(nn.Linear(hidden_dim, hidden_dim))
-        self.fc = nn.ModuleList(fc)
-        self.drop = nn.Dropout(hyperparams["dropout"])
-        self.sigmoid = nn.Sigmoid()
-        self.f = nn.Tanh() if hyperparams["non_lin"] == "tanh" else nn.ReLU()
-
-    def forward(self, x):
-        for i in range(self.nb_layers):
-            if i == self.nb_layers - 1:
-                x = self.sigmoid(self.fc[i](x))
-            else:
-                x = self.f(self.fc[i](x))
-                x = self.drop(x)
-        if self.training:
-            return x
-        return get_constr_out(x, self.R)
-
 
 def _preprocess(mode, x_tr, x_val, x_te):
     """Return float64 (train, val, test) features for one preprocessing variant."""

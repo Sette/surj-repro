@@ -28,7 +28,8 @@ hmc-torch history of that time, not to this repository. Three files were adapted
 runs without the `hmc` package:
 
 - `chmcnn_loader.py` is the subset of hmc-torch's `experiments/compare_chmcnn_loader.py` that
-  the reproduction uses;
+  the reproduction uses, without the functions it had copied from `C-HMCNN/main.py`; the max
+  constraint is reimplemented in `model.py` and tested to give the same outputs and gradients;
 - `sparse_r.py` and `hierarchy_violation.py` are unmodified copies of
   `hmc/models/hierarchical/sparse_r.py` and `hmc/utils/metrics/hierarchy_violation.py`.
 
@@ -37,7 +38,6 @@ The first column of "parity run" in `results.md` came from hmc-torch's parity sc
 
 ## License
 
-MIT (see `LICENSE`), except for the parts of `surj_repro/chmcnn_loader.py` marked as verbatim
-from `C-HMCNN/main.py` (`their_r`, `get_constr_out`, `ConstrainedFFNNModel`), which come from
-[C-HMCNN](https://github.com/EGiunchiglia/C-HMCNN) and remain under its GPL-3.0 license.
-C-HMCNN itself is not redistributed here; clone it as shown above.
+MIT (see `LICENSE`). No C-HMCNN code is included: its parser is imported at run time from a
+local clone (see Quick start), and the tests that compare our network and hierarchy
+constraint with C-HMCNN's load those definitions from that clone's `main.py`.

@@ -10,8 +10,9 @@ embeddings (Eq. 4); another fully connected layer ``V -> V``; sigmoid.  With ``z
 labels are one-hot (``Z = I``, ``D = V``): the "w/o ontology learning" baseline of Table 5.
 
 ``Constraint`` is C-HMCNN's max-constraint module (MCM): every node gets the maximum score of
-its descendants.  On FunCat and ``_others`` it is the dense ``get_constr_out`` verbatim; on GO
-(4k labels) it is ``BlockDiagonalR``, which computes the same values in O(B·E) memory.
+its descendants.  On FunCat and ``_others`` it is a dense masked maximum (``descendant_mask`` /
+``max_over_descendants``, checked against C-HMCNN's own function in the tests); on GO (4k labels)
+it is ``BlockDiagonalR``, which computes the same values in O(B·E) memory.
 """
 
 from __future__ import annotations
@@ -21,8 +22,33 @@ import numpy as np
 import torch
 from torch import nn
 
-from chmcnn_loader import get_constr_out, their_r  # pylint: disable=wrong-import-order
 from sparse_r import BlockDiagonalR
+
+
+def descendant_mask(a: np.ndarray) -> torch.Tensor:
+    """``mask[i, j] = 1`` when j is i itself or one of its descendants (float64, V x V).
+
+    ``a[i, j] = 1`` means j is i's parent, so the graph's edges point child -> parent and the
+    nodes that can reach i are exactly its descendants.
+    """
+    n = len(a)
+    g = nx.from_numpy_array(np.asarray(a), create_using=nx.DiGraph)
+    mask = torch.eye(n, dtype=torch.float64)
+    for node in range(n):
+        below = sorted(nx.ancestors(g, node))
+        if below:
+            mask[node, below] = 1.0
+    return mask
+
+
+def max_over_descendants(scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Each node's score replaced by the largest score in its subtree (batch x V, float64).
+
+    ``torch.max`` rather than ``amax``: on ties (frequent under MCLoss, where negatives are
+    zeroed) it routes the whole gradient to one index, as C-HMCNN does; ``amax`` splits it and
+    changes the trained weights.
+    """
+    return torch.max(scores.double().unsqueeze(1) * mask, dim=2).values
 
 
 class ChmcnnNet(nn.Module):
@@ -78,12 +104,12 @@ class Constraint:
             g.add_edges_from(zip(child.tolist(), parent.tolist()))
             self.r = BlockDiagonalR(g, column_index={i: i for i in range(len(a))})
         else:
-            self.r = their_r(a).unsqueeze(0).to(device)
+            self.r = descendant_mask(a).to(device)
 
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
         if self.sparse:
             return self.r.reconcile(x.double())
-        return get_constr_out(x, self.r)
+        return max_over_descendants(x, self.r)
 
     def mcloss_output(self, output: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
         """C-HMCNN/main.py's training output: MCM of the positives' own scores, MCM elsewhere."""

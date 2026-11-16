@@ -15,7 +15,22 @@ from config import Recipe, load_recipe  # noqa: E402
 from data import ancestor_pairs, leaves  # noqa: E402
 from gae import figure2, train_gae  # noqa: E402
 from metrics import hypotheses, micro_ap  # noqa: E402
-from model import ChmcnnNet, Constraint, SurjNet  # noqa: E402
+from model import ChmcnnNet, Constraint, SurjNet, descendant_mask  # noqa: E402
+
+
+def upstream(*names):
+    """Definitions taken from the local clone's ``C-HMCNN/main.py`` (a script: not importable)."""
+    import ast  # pylint: disable=import-outside-toplevel
+
+    path = os.path.join("C-HMCNN", "main.py")
+    if not os.path.exists(path):
+        pytest.skip("needs the C-HMCNN clone")
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    body = [n for n in tree.body if getattr(n, "name", None) in names]
+    scope = {"torch": torch, "nn": torch.nn}
+    exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), scope)  # pylint: disable=exec-used
+    return [scope[n] for n in names]
 
 # root(0) <- A(1) <- B(2), C(3); B <- D(4), E(5); C <- F(6). a[i, j] = 1: j is i's parent.
 A = np.zeros((7, 7))
@@ -49,8 +64,7 @@ def test_surjnet_onehot_and_shapes():
 
 
 def test_chmcnn_net_matches_their_init():
-    from chmcnn_loader import ConstrainedFFNNModel  # pylint: disable=import-outside-toplevel
-
+    (ConstrainedFFNNModel,) = upstream("ConstrainedFFNNModel")  # pylint: disable=invalid-name
     torch.manual_seed(0)
     theirs = ConstrainedFFNNModel(5, 8, 7, {"num_layers": 3, "dropout": 0.7, "non_lin": "relu"},
                                   None)
@@ -58,6 +72,28 @@ def test_chmcnn_net_matches_their_init():
     ours = ChmcnnNet(5, 8, 7)
     for a, b in zip(theirs.parameters(), ours.parameters()):
         torch.testing.assert_close(a, b)
+
+
+def test_descendant_mask():
+    mask = descendant_mask(A).numpy()
+    anc, desc = ancestor_pairs(A)
+    expected = np.eye(7)
+    expected[anc, desc] = 1
+    np.testing.assert_array_equal(mask, expected)
+
+
+def test_constraint_matches_upstream():
+    (get_constr_out,) = upstream("get_constr_out")
+    ours = Constraint(A, "cpu", sparse=False)
+    y = (torch.rand(9, 7) > 0.5).double()
+    s = torch.rand(9, 7)
+    for x in (s, y * s):  # the second has ties, as in MCLoss
+        x1, x2 = x.clone().requires_grad_(), x.clone().requires_grad_()
+        out1, out2 = ours(x1), get_constr_out(x2, descendant_mask(A).unsqueeze(0))
+        assert torch.equal(out1, out2)
+        (out1 * y).sum().backward()
+        (out2 * y).sum().backward()
+        assert torch.equal(x1.grad, x2.grad)
 
 
 def test_constraint_dense_equals_sparse():
